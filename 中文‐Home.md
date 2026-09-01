@@ -49,16 +49,16 @@ const result = await service.retrieve({
 ```http
 POST /api/rag/ingest
 {
-  \"entities\": [...],
-  \"edges\": [...],
-  \"reconcileEvery\": 20,
-  \"rebuild\": false
+  "entities": [...],
+  "edges": [...],
+  "reconcileEvery": 20,
+  "rebuild": false
 }
 
 POST /api/rag/retrieve
 {
-  \"query\": \"总结这批文档中的关键风险\",
-  \"topK\": 5
+  "query": "总结这批文档中的关键风险",
+  "topK": 5
 }
 ```
 
