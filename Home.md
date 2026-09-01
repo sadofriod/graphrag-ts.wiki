@@ -49,16 +49,16 @@ HTTP endpoints used by the service layer:
 ```http
 POST /api/rag/ingest
 {
-  "entities": [...],
-  "edges": [...],
-  "reconcileEvery": 20,
-  "rebuild": false
+  \"entities\": [...],
+  \"edges\": [...],
+  \"reconcileEvery\": 20,
+  \"rebuild\": false
 }
 
 POST /api/rag/retrieve
 {
-  "query": "summarize the core risks in this corpus",
-  "topK": 5
+  \"query\": \"summarize the core risks in this corpus\",
+  \"topK\": 5
 }
 ```
 
@@ -103,4 +103,4 @@ Overall, this repository is best when teams want to understand GraphRAG deeply a
 
 ---
 
-[中文说明](/sadofriod/graphrag-ts/wiki/中文-Home)
+[中文说明](/sadofriod/graphrag-ts/wiki/%E4%B8%AD%E6%96%87-Home)
