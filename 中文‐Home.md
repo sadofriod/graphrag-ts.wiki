@@ -1,106 +1,68 @@
 # GraphRAG 使用指南
 
-## 1. 这个仓库的定位
+# graphrag-ts 使用指南
 
-`graphrag-ts` 是一个以 TypeScript 为核心的 GraphRAG 参考实现，目标是把 Markdown 文档转成知识图谱，并支持向量召回、关键字召回、图谱扩展和证据式问答。
+[English guide](Home)
 
-这个项目的真实用途是“后端服务中的 GraphRAG 引擎”，而不是单一脚本 demo。
+`graphrag-ts` 是面向 Markdown 语料的 TypeScript GraphRAG 实现。它使用 PostgreSQL 和 pgvector 构建知识图谱，并通过混合检索和来源证据回答问题。当前代码和包版本为 [v0.1.12](https://github.com/sadofriod/graphrag-ts/tree/v0.1.12)。
 
-```ts
-import { createAppDeps } from '@novel-enginner/services/api/deps';
+## 项目能力
 
-const deps = createAppDeps();
+- 读取 Markdown，抽取实体、关系和声明，并使用 Leiden 聚类构建分层社区。
+- 支持全量和增量构建：通过内容哈希跳过未变化文档，清理已修改或删除文档；社区摘要使用指纹差量复用，源事实未变化时不重复生成。
+- 综合向量、关键词和图谱/社区信号召回，再基于有限证据生成回答。
+- 提供 TypeScript 库 API 和 MCP 服务。可选浏览器 showcase 是本地演示，不提供身份认证。
 
-const buildId = deps.enqueueBuild(files, 'novel-demo');
-const result = await deps.retrieval.retrieve({
-  query: 'What does the limited reset actually shut down?',
-  topK: 5,
-});
+实现细节见[架构文档](https://github.com/sadofriod/graphrag-ts/blob/main/docs/architecture.md)、[中文使用指南](https://github.com/sadofriod/graphrag-ts/blob/main/docs/zh-CN.md)和 [MCP 指南](https://github.com/sadofriod/graphrag-ts/blob/main/integrations/mcp/README.md)。
 
-console.log(result.answer);
+## Docker Compose 快速启动
+
+Compose 会启动 PostgreSQL（含 pgvector）和 MCP 服务，不包含模型服务；启动前需在 `.env` 中配置容器可访问的聊天和 embedding 接口。
+
+```bash
+cp .env.example .env
+# 在 .env 中设置数据库密码和 COMPOSE_RAG_* 模型接口。
+docker compose up -d --build
+curl http://127.0.0.1:3000/healthz
 ```
 
-常见工作流是：
+MCP 地址为 `http://127.0.0.1:3000/mcp`。如需启动浏览器演示，先配置模型，然后运行：
 
-- 上传或导入 Markdown 文档
-- 按租户或语料库创建 namespace
-- 调用 `startBuild(...)` 或构建注册器
-- 在 PostgreSQL + pgvector 中保存实体、边、chunks、社区和证据
-- 用 `GraphRAGRetrievalService.retrieve(...)` 进行证据式问答
-
-## 2. 实际 GraphRAG 工作流
-
-仓库 demo 和服务层使用的是同样的模式：
-
-```ts
-const registry = createBuildRegistry();
-const id = startBuild(files, registry, namespace);
-await waitForBuild(id, registry);
-
-const service = new GraphRAGRetrievalService();
-const result = await service.retrieve({
-  query: 'What does the limited reset actually shut down?',
-  topK: 5,
-});
+```bash
+docker compose --profile showcase up -d --build --wait
 ```
 
-服务层的 HTTP 接口：
+之后访问 `http://127.0.0.1:8080`。服务默认只绑定本机回环地址。不要将 showcase 暴露给不可信用户，也不要把 workspace ID 当作身份凭据。
 
-```http
-POST /api/rag/ingest
-{
-  "entities": [...],
-  "edges": [...],
-  "reconcileEvery": 20,
-  "rebuild": false
-}
+## MCP 工作流
 
-POST /api/rag/retrieve
-{
-  "query": "总结这批文档中的关键风险",
-  "topK": 5
-}
+当前 MCP 工具包括：
+
+- `submit_index_job(workspace_id, path)`：从配置的输入目录提交 Markdown 索引任务。
+- `remember_text(workspace_id, text)`：显式提交文本进行索引。
+- `get_index_job(workspace_id, job_id)`：查询索引任务状态。
+- `query_graph(workspace_id, query)`：对该工作区最近一次成功发布的快照进行混合检索。
+- `query_graph_global(workspace_id, query, community_level)`：对整个语料执行 Map-Reduce 检索。
+
+同一语料的所有操作应使用相同的小写 workspace ID；省略时使用 `default`。每个工作区有独立任务和快照，只有构建成功后才会发布新快照，因此构建期间查询仍使用此前的快照。workspace ID 只负责路由和隔离，不提供用户授权；面向不可信用户时，应在网关校验用户身份与工作区权限。
+
+## TypeScript 库
+
+包名为 `@ashes_born/graph-rag-ts`。主入口导出 `injectGraphRAG`、`GraphRAGRetrievalService`、`startBuild`、`startIncrementalBuild`、`buildRAG`、`buildIncrementalRAG`、`deleteRAGDocument` 和 `createBuildRegistry`。增量工具位于 `@ashes_born/graph-rag-ts/incremental`，自定义模型适配器位于 `@ashes_born/graph-rag-ts/adapter`。
+
+运行库需要 Bun、启用 pgvector 的 PostgreSQL，以及兼容的聊天和 embedding 接口。构建和检索前需配置数据库连接和 `RAG_*` 模型变量。环境配置和 API 示例见[中文使用指南](https://github.com/sadofriod/graphrag-ts/blob/main/docs/zh-CN.md)。
+
+## 开发检查
+
+```bash
+pnpm install
+pnpm run db:generate
+pnpm test
+pnpm typecheck
 ```
 
-这说明 `graphrag-ts` 的真实使用方式是后端服务集成，而不只是本地 demo。
-
-## 3. GraphRAG 的价值
-
-这个项目的重点不是简单向量检索，而是“可解释检索”：
-
-- 从 Markdown 中抽取 chunks 和 entities
-- 发现场景中的 community 和关系
-- 综合向量、关键字和图扩展的召回信号
-- 在生成答案前先拼装证据链
-
-## 4. 优点与不足
-
-### 优点
-
-- TypeScript 代码结构清晰，便于扩展
-- PostgreSQL + pgvector 对企业环境友好
-- 模型输出不稳定时具备确定性的 fallback 逻辑
-- 索引、检索和服务层分离明确
-- 适合多租户知识库和企业文档问答
-
-### 不足
-
-- 不是完整的 SaaS 产品，缺少 UI 和鉴权层
-- 需要真实数据库和模型配置，部署门槛较高
-- 需要针对不同语料和业务场景做调优
-- 相比商业解决方案，功能面更小、更偏参考实现
-
-## 5. 与主流项目的区别
-
-| 项目 | 适合场景 | 主要取舍 |
-| --- | --- | --- |
-| `graphrag-ts` | 参考型 GraphRAG 引擎和后端集成 | 不提供完整产品体验 |
-| AutoFlow | 产品驱动的知识库 | 应用假设更强，参考成本更高 |
-| GitNexus | 代码智能和仓库上下文 | 更偏代码场景 |
-| BrowseGraph | 浏览器本地知识图谱 | 本地化和隐私优先，后端深度较弱 |
-
-结论：如果你想理解 GraphRAG 的核心机制，并把它集成到自己的后端服务中，`graphrag-ts` 是一个非常合适的选择；如果你需要开箱即用的产品能力，则需要补充 UI、权限和运维层。
+单元测试会替换数据库客户端和模型加载器，不要求连接真实 PostgreSQL 或 LLM。MCP 包的开发与 Docker 校验命令见 [MCP 指南](https://github.com/sadofriod/graphrag-ts/blob/main/integrations/mcp/README.md)。
 
 ---
 
-[English guide](/sadofriod/graphrag-ts/wiki/Home)
+[English guide](Home)

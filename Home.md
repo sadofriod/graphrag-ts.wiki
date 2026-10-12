@@ -1,106 +1,68 @@
 # GraphRAG Usage Guide
 
-## 1. What this repository is for
+# graphrag-ts
 
-`graphrag-ts` is a TypeScript-first GraphRAG reference implementation for Markdown corpora. It turns a collection of Markdown files into a searchable knowledge graph, then supports retrieval over graph relationships, vector similarity, and keyword matches.
+[中文说明](中文‐Home)
 
-This project is designed to be used as a backend service rather than a one-off demo script.
+`graphrag-ts` is a TypeScript GraphRAG implementation for Markdown corpora. It builds a knowledge graph in PostgreSQL with pgvector and answers questions using hybrid retrieval and source evidence. Current source and package metadata are at [v0.1.12](https://github.com/sadofriod/graphrag-ts/tree/v0.1.12).
 
-```ts
-import { createAppDeps } from '@novel-enginner/services/api/deps';
+## What it does
 
-const deps = createAppDeps();
+- Ingests Markdown, extracts entities, relationships, and claims, and detects hierarchical communities with Leiden clustering.
+- Supports full and incremental builds. Content hashes skip unchanged documents; changed or removed documents are pruned, and fingerprinted community summaries are reused when their source facts have not changed.
+- Combines vector, keyword, and graph/community retrieval, then generates answers from bounded evidence.
+- Provides a TypeScript library API and an MCP server. The optional browser showcase is a local demo, not an authentication layer.
 
-const buildId = deps.enqueueBuild(files, 'novel-demo');
-const result = await deps.retrieval.retrieve({
-  query: 'What does the limited reset actually shut down?',
-  topK: 5,
-});
+See the [architecture guide](https://github.com/sadofriod/graphrag-ts/blob/main/docs/architecture.md), [English user guide](https://github.com/sadofriod/graphrag-ts/blob/main/docs/en-US.md), and [MCP guide](https://github.com/sadofriod/graphrag-ts/blob/main/integrations/mcp/README.md) for implementation and configuration details.
 
-console.log(result.answer);
+## Run with Docker Compose
+
+The Compose stack runs PostgreSQL with pgvector and the MCP service. It does not include model servers; configure reachable chat and embedding endpoints in `.env` first.
+
+```bash
+cp .env.example .env
+# Set the database password and COMPOSE_RAG_* model endpoints in .env.
+docker compose up -d --build
+curl http://127.0.0.1:3000/healthz
 ```
 
-The common workflow is:
+Connect an MCP client to `http://127.0.0.1:3000/mcp`. For the optional browser showcase, configure the models and run:
 
-- upload or index Markdown files
-- create a namespace for a corpus or tenant
-- run `startBuild(...)` or the build registry
-- persist entities, edges, chunks, communities, and evidence in PostgreSQL + pgvector
-- call `GraphRAGRetrievalService.retrieve(...)` to answer questions with evidence
-
-## 2. Practical GraphRAG workflow
-
-The demo and service layer follow the same pattern:
-
-```ts
-const registry = createBuildRegistry();
-const id = startBuild(files, registry, namespace);
-await waitForBuild(id, registry);
-
-const service = new GraphRAGRetrievalService();
-const result = await service.retrieve({
-  query: 'What does the limited reset actually shut down?',
-  topK: 5,
-});
+```bash
+docker compose --profile showcase up -d --build --wait
 ```
 
-HTTP endpoints used by the service layer:
+Then open `http://127.0.0.1:8080`. The server binds to host loopback by default. Do not expose the showcase or treat a workspace ID as an authentication credential.
 
-```http
-POST /api/rag/ingest
-{
-  \"entities\": [...],
-  \"edges\": [...],
-  \"reconcileEvery\": 20,
-  \"rebuild\": false
-}
+## MCP workflow
 
-POST /api/rag/retrieve
-{
-  \"query\": \"summarize the core risks in this corpus\",
-  \"topK\": 5
-}
+The current MCP tools are:
+
+- `submit_index_job(workspace_id, path)` to enqueue Markdown from the configured input directory.
+- `remember_text(workspace_id, text)` to explicitly index supplied text.
+- `get_index_job(workspace_id, job_id)` to inspect an indexing job.
+- `query_graph(workspace_id, query)` for hybrid retrieval from the workspace's latest published snapshot.
+- `query_graph_global(workspace_id, query, community_level)` for corpus-wide Map-Reduce retrieval.
+
+Use the same lowercase workspace ID for every operation on a corpus. IDs default to `default` for backward compatibility. Each workspace has independent jobs and snapshots; a build is published only after it succeeds, so queries continue using the prior snapshot while indexing runs. Workspace IDs route data but do not authorize users; enforce identity-to-workspace access at the gateway when serving untrusted users.
+
+## Library API
+
+The package is `@ashes_born/graph-rag-ts`. The root entry exports `injectGraphRAG`, `GraphRAGRetrievalService`, `startBuild`, `startIncrementalBuild`, `buildRAG`, `buildIncrementalRAG`, `deleteRAGDocument`, and `createBuildRegistry`. Incremental utilities are also available from `@ashes_born/graph-rag-ts/incremental`; custom model adapters are available from `@ashes_born/graph-rag-ts/adapter`.
+
+The library requires Bun, PostgreSQL with pgvector, and compatible chat and embedding endpoints. Configure database and `RAG_*` model settings before building or retrieving. See the [English guide](https://github.com/sadofriod/graphrag-ts/blob/main/docs/en-US.md) for setup and API examples.
+
+## Development checks
+
+```bash
+pnpm install
+pnpm run db:generate
+pnpm test
+pnpm typecheck
 ```
 
-This makes `graphrag-ts` a practical backend GraphRAG engine rather than only a local reference script.
-
-## 3. Why GraphRAG is useful here
-
-The strength of this repository is evidence-grounded retrieval:
-
-- chunks and entities are extracted from Markdown documents
-- communities and relationships are discovered in the graph
-- retrieval mixes vector, keyword, and graph expansion signals
-- final answers are assembled with evidence, improving explainability
-
-## 4. Advantages and trade-offs
-
-### Advantages
-
-- clear TypeScript code structure and easy extension
-- PostgreSQL + pgvector as the storage core
-- deterministic fallback logic when model output is unstable
-- strong separation between indexing, retrieval, and service integration
-- suitable for enterprise or multi-tenant knowledge-base scenarios
-
-### Trade-offs
-
-- not a full SaaS product with UI and auth layer
-- requires real database and model deployment
-- still needs tuning for production corpora and workloads
-- smaller surface area than a monolithic commercial GraphRAG platform
-
-## 5. Comparison with mainstream repositories
-
-| Project | Best fit | Main trade-off |
-| --- | --- | --- |
-| `graphrag-ts` | reference GraphRAG engine and backend integration | lacks turn-key product UI |
-| AutoFlow | product-centric knowledge base | more opinionated app workflow |
-| GitNexus | code intelligence and repo context | narrower domain focus |
-| BrowseGraph | browser-native, local-first graph | less enterprise backend depth |
-
-Overall, this repository is best when teams want to understand GraphRAG deeply and embed it into their own backend stack without adopting a heavyweight platform.
+The unit tests stub the database client and model loader; they do not require live PostgreSQL or LLM endpoints. MCP package development and Docker validation commands are documented in the [MCP guide](https://github.com/sadofriod/graphrag-ts/blob/main/integrations/mcp/README.md).
 
 ---
 
-[中文说明](/sadofriod/graphrag-ts/wiki/%E4%B8%AD%E6%96%87-Home)
+[中文说明](中文‐Home)
